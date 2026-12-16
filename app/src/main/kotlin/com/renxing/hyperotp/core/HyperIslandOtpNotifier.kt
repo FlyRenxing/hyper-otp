@@ -1,5 +1,6 @@
 package com.renxing.hyperotp.core
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -9,12 +10,16 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.Icon
+import android.os.Build
+import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.renxing.hyperotp.HyperOtpApp
 import com.renxing.hyperotp.MainActivity
 import com.renxing.hyperotp.R
 import com.renxing.hyperotp.data.HyperOtpSettings
+import com.renxing.hyperotp.data.IslandMode
 import com.renxing.hyperotp.service.OtpActionReceiver
 import io.github.d4viddf.hyperisland_kit.HyperAction
 import io.github.d4viddf.hyperisland_kit.HyperIslandNotification
@@ -26,6 +31,7 @@ import io.github.d4viddf.hyperisland_kit.models.TextInfo
 
 object HyperIslandOtpNotifier {
 
+    private const val TAG = "HyperOtpNotifier"
     const val OTP_NOTIFICATION_ID = 202601
 
     private const val PIC_KEY_OTP = "otp_badge"
@@ -66,6 +72,212 @@ object HyperIslandOtpNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val displaySource = senderLabel.ifBlank { sourceAppName }.take(14)
+        val subLine = if (autoCopied) {
+            "来自 $displaySource · 已自动复制"
+        } else {
+            "来自 $displaySource · 点击下方按钮复制"
+        }
+        val cleanSnippet = snippet.replace('\n', ' ').trim().take(60)
+        val timeoutMs = settings.islandTimeoutSeconds * 1000L
+
+        val notification = when {
+            settings.islandMode == IslandMode.LIVE_UPDATES && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA -> {
+                buildLiveUpdateNotification(
+                    context = context,
+                    code = code,
+                    displaySource = displaySource,
+                    subLine = subLine,
+                    cleanSnippet = cleanSnippet,
+                    timeoutMs = timeoutMs,
+                    openAppIntent = openAppIntent,
+                    copyPendingIntent = copyPendingIntent,
+                    dismissPendingIntent = dismissPendingIntent,
+                    attachHyperFocus = false,
+                    autoCopied = autoCopied,
+                    settings = settings,
+                )
+            }
+
+            settings.islandMode == IslandMode.HYBRID && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA -> {
+                buildLiveUpdateNotification(
+                    context = context,
+                    code = code,
+                    displaySource = displaySource,
+                    subLine = subLine,
+                    cleanSnippet = cleanSnippet,
+                    timeoutMs = timeoutMs,
+                    openAppIntent = openAppIntent,
+                    copyPendingIntent = copyPendingIntent,
+                    dismissPendingIntent = dismissPendingIntent,
+                    attachHyperFocus = true,
+                    autoCopied = autoCopied,
+                    settings = settings,
+                )
+            }
+
+            else -> {
+                buildHyperFocusNotification(
+                    context = context,
+                    code = code,
+                    displaySource = displaySource,
+                    subLine = subLine,
+                    cleanSnippet = cleanSnippet,
+                    timeoutMs = timeoutMs,
+                    openAppIntent = openAppIntent,
+                    copyPendingIntent = copyPendingIntent,
+                    dismissPendingIntent = dismissPendingIntent,
+                    autoCopied = autoCopied,
+                    settings = settings,
+                )
+            }
+        }
+
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.notify(OTP_NOTIFICATION_ID, notification)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    private fun buildLiveUpdateNotification(
+        context: Context,
+        code: String,
+        displaySource: String,
+        subLine: String,
+        cleanSnippet: String,
+        timeoutMs: Long,
+        openAppIntent: PendingIntent,
+        copyPendingIntent: PendingIntent,
+        dismissPendingIntent: PendingIntent,
+        attachHyperFocus: Boolean,
+        autoCopied: Boolean,
+        settings: HyperOtpSettings,
+    ): Notification {
+        val copyAction = Notification.Action.Builder(
+            Icon.createWithResource(context, R.drawable.ic_copy_otp),
+            if (autoCopied) "再次复制 $code" else "复制 $code",
+            copyPendingIntent,
+        ).build()
+
+        val dismissAction = Notification.Action.Builder(
+            null,
+            "关闭",
+            dismissPendingIntent,
+        ).build()
+
+        // Android 16/17 Live Updates (Promoted Ongoing) strict requirements:
+        // - POST_PROMOTED_NOTIFICATIONS in manifest
+        // - setOngoing(true) + setRequestPromotedOngoing(true)
+        // - setShortCriticalText(...) for the status bar chip / island pill
+        // - Non-empty contentTitle, standard / BigTextStyle, NO custom view, NO colorized, NO groupSummary
+        val builder = Notification.Builder(context, HyperOtpApp.CHANNEL_OTP_ISLAND)
+            .setSmallIcon(R.drawable.ic_island_otp)
+            .setContentTitle("$displaySource 验证码 $code")
+            .setContentText(cleanSnippet.ifBlank { subLine })
+            .setSubText(if (autoCopied) "已自动复制" else displaySource)
+            .setStyle(Notification.BigTextStyle().bigText(cleanSnippet.ifBlank { subLine }))
+            .setOngoing(true)
+            .setRequestPromotedOngoing(true)
+            .setShortCriticalText(code.take(7))
+            .setTimeoutAfter(timeoutMs)
+            .setShowWhen(true)
+            .setContentIntent(openAppIntent)
+            .addAction(copyAction)
+            .addAction(dismissAction)
+
+        if (attachHyperFocus) {
+            val islandBuilder = createHyperIslandBuilder(
+                context = context,
+                code = code,
+                displaySource = displaySource,
+                subLine = subLine,
+                cleanSnippet = cleanSnippet,
+                timeoutMs = timeoutMs,
+                copyPendingIntent = copyPendingIntent,
+                dismissPendingIntent = dismissPendingIntent,
+                autoCopied = autoCopied,
+                settings = settings,
+            )
+            builder.addExtras(islandBuilder.buildResourceBundle())
+            val notif = builder.build()
+            notif.extras.putString("miui.focus.param", islandBuilder.buildJsonParam())
+            logPromotedDiagnostics(context, notif, "HYBRID")
+            return notif
+        }
+
+        val notif = builder.build()
+        logPromotedDiagnostics(context, notif, "LIVE_UPDATES")
+        return notif
+    }
+
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    private fun logPromotedDiagnostics(context: Context, notification: Notification, mode: String) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val canPost = runCatching { nm?.canPostPromotedNotifications() ?: false }.getOrDefault(false)
+        val hasChars = runCatching { notification.hasPromotableCharacteristics() }.getOrDefault(false)
+        val isReq = runCatching { notification.isRequestPromotedOngoing }.getOrDefault(false)
+        Log.i(
+            TAG,
+            "Posted [$mode] notification: canPostPromoted=$canPost, hasPromotableCharacteristics=$hasChars, isRequestPromotedOngoing=$isReq",
+        )
+    }
+
+    private fun buildHyperFocusNotification(
+        context: Context,
+        code: String,
+        displaySource: String,
+        subLine: String,
+        cleanSnippet: String,
+        timeoutMs: Long,
+        openAppIntent: PendingIntent,
+        copyPendingIntent: PendingIntent,
+        dismissPendingIntent: PendingIntent,
+        autoCopied: Boolean,
+        settings: HyperOtpSettings,
+    ): Notification {
+        val islandBuilder = createHyperIslandBuilder(
+            context = context,
+            code = code,
+            displaySource = displaySource,
+            subLine = subLine,
+            cleanSnippet = cleanSnippet,
+            timeoutMs = timeoutMs,
+            copyPendingIntent = copyPendingIntent,
+            dismissPendingIntent = dismissPendingIntent,
+            autoCopied = autoCopied,
+            settings = settings,
+        )
+
+        val notification = NotificationCompat.Builder(context, HyperOtpApp.CHANNEL_OTP_ISLAND)
+            .setSmallIcon(R.drawable.ic_island_otp)
+            .setContentTitle("$displaySource 验证码：$code")
+            .setContentText(cleanSnippet.ifBlank { subLine })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(cleanSnippet.ifBlank { subLine }))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setTimeoutAfter(timeoutMs)
+            .setContentIntent(openAppIntent)
+            .addAction(R.drawable.ic_copy_otp, "复制 $code", copyPendingIntent)
+            .addAction(0, "关闭", dismissPendingIntent)
+            .addExtras(islandBuilder.buildResourceBundle())
+            .build()
+
+        notification.extras.putString("miui.focus.param", islandBuilder.buildJsonParam())
+        return notification
+    }
+
+    private fun createHyperIslandBuilder(
+        context: Context,
+        code: String,
+        displaySource: String,
+        subLine: String,
+        cleanSnippet: String,
+        timeoutMs: Long,
+        copyPendingIntent: PendingIntent,
+        dismissPendingIntent: PendingIntent,
+        autoCopied: Boolean,
+        settings: HyperOtpSettings,
+    ): HyperIslandNotification {
         val badgeIcon = createCircularBadgeIcon(
             context = context,
             drawableRes = R.drawable.ic_island_otp,
@@ -78,7 +290,7 @@ object HyperIslandOtpNotifier {
             key = ACTION_KEY_COPY,
             title = copyButtonLabel,
             pendingIntent = copyPendingIntent,
-            actionIntentType = 2, // BroadcastReceiver
+            actionIntentType = 2,
             bgColor = "#267BFF",
             bgColorDark = "#3B8AFF",
             titleColor = "#FFFFFF",
@@ -88,23 +300,14 @@ object HyperIslandOtpNotifier {
             key = ACTION_KEY_DISMISS,
             title = "关闭",
             pendingIntent = dismissPendingIntent,
-            actionIntentType = 2, // BroadcastReceiver
+            actionIntentType = 2,
             bgColor = "#EFEFF4",
             bgColorDark = "#2C2C2E",
             titleColor = "#222222",
             titleColorDark = "#F2F2F7",
         )
 
-        val displaySource = senderLabel.ifBlank { sourceAppName }.take(14)
-        val subLine = if (autoCopied) {
-            "来自 $displaySource · 已自动复制"
-        } else {
-            "来自 $displaySource · 点击下方按钮复制"
-        }
-        val cleanSnippet = snippet.replace('\n', ' ').trim().take(60)
-        val timeoutMs = settings.islandTimeoutSeconds * 1000L
-
-        val islandBuilder = HyperIslandNotification.Builder(
+        return HyperIslandNotification.Builder(
             context = context,
             businessName = "otp_verification",
             ticker = "$displaySource $code",
@@ -153,30 +356,13 @@ object HyperIslandOtpNotifier {
             .setEnableFloat(true)
             .setShowNotification(true)
             .setTimeout(timeoutMs)
-
-        val notification = NotificationCompat.Builder(context, HyperOtpApp.CHANNEL_OTP_ISLAND)
-            .setSmallIcon(R.drawable.ic_island_otp)
-            .setContentTitle("$displaySource 验证码：$code")
-            .setContentText(cleanSnippet.ifBlank { subLine })
-            .setStyle(NotificationCompat.BigTextStyle().bigText(cleanSnippet.ifBlank { subLine }))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setAutoCancel(true)
-            .setTimeoutAfter(timeoutMs)
-            .setContentIntent(openAppIntent)
-            // Standard Android fallback actions so one-tap copy ALWAYS works in notification shade too
-            .addAction(R.drawable.ic_copy_otp, "复制 $code", copyPendingIntent)
-            .addAction(0, "关闭", dismissPendingIntent)
-            .addExtras(islandBuilder.buildResourceBundle())
-            .build()
-
-        notification.extras.putString("miui.focus.param", islandBuilder.buildJsonParam())
-
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.notify(OTP_NOTIFICATION_ID, notification)
     }
 
-    fun showCopiedConfirmation(context: Context, code: String) {
+    fun showCopiedConfirmation(context: Context, code: String, mode: IslandMode) {
+        if (mode == IslandMode.LIVE_UPDATES) {
+            cancelOtpIsland(context)
+            return
+        }
         if (!HyperOsDiagnostics.isPostNotificationGranted(context)) return
 
         val badgeIcon = createCircularBadgeIcon(

@@ -56,6 +56,7 @@ import com.renxing.hyperotp.core.HyperIslandOtpNotifier
 import com.renxing.hyperotp.core.HyperOsDiagnostics
 import com.renxing.hyperotp.data.AppPreferences
 import com.renxing.hyperotp.data.HyperOtpSettings
+import com.renxing.hyperotp.data.IslandMode
 import com.renxing.hyperotp.data.OtpRecord
 import com.renxing.hyperotp.service.OtpNotificationListenerService
 import kotlinx.coroutines.Dispatchers
@@ -251,6 +252,7 @@ fun HyperOtpRootScreen(
                     onToggleIslandFloat = { scope.launch { preferences.setIslandFirstFloat(it) } },
                     onToggleDismissAfterCopy = { scope.launch { preferences.setDismissAfterCopy(it) } },
                     onSelectTimeout = { scope.launch { preferences.setIslandTimeoutSeconds(it) } },
+                    onSelectIslandMode = { scope.launch { preferences.setIslandMode(it) } },
                 )
             }
         }
@@ -328,19 +330,25 @@ private fun HomeTab(
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                        val focusText = when (diagnostics.canShowFocusNotification) {
-                            true -> "小米超级岛 / 焦点通知白名单：已允许"
-                            false -> "焦点通知白名单未放行（请在 HyperCeiler / HyperIsland 中放行本应用）"
-                            null -> if (diagnostics.isIslandFeatureEnabled) {
-                                "设备支持小米超级岛（persist.sys.feature.island=1）"
+                        val modeLine = when (settings.islandMode) {
+                            IslandMode.LIVE_UPDATES -> if (diagnostics.canPostPromotedNotifications) {
+                                "Android 实时更新（Live Updates）：已授权，将直接推送状态栏胶囊"
                             } else {
-                                "将以标准高优先级通知模式运行"
+                                "Android 实时更新（Live Updates）：未开启，请先点下方按钮授予实时更新权限"
                             }
+
+                            IslandMode.HYPER_FOCUS -> when (diagnostics.canShowFocusNotification) {
+                                true -> "小米焦点协议（miui.focus.param）：canShowFocus=true"
+                                false -> "小米焦点协议未获白名单放行（可切换为「实时更新」模式）"
+                                null -> "小米焦点协议模式"
+                            }
+
+                            IslandMode.HYBRID -> "双通道模式：Live Updates(${if (diagnostics.canPostPromotedNotifications) "已授权" else "未授权"}) + 小米焦点协议"
                         }
                         Text(
-                            text = focusText,
+                            text = modeLine,
                             fontSize = 12.sp,
-                            color = if (diagnostics.canShowFocusNotification == false) {
+                            color = if (settings.islandMode != IslandMode.HYPER_FOCUS && !diagnostics.canPostPromotedNotifications) {
                                 Color(0xFFFF9500)
                             } else {
                                 MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -367,6 +375,18 @@ private fun HomeTab(
                         TextButton(
                             text = "授权发通知",
                             onClick = onRequestPostNotification,
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (allPermissionsReady &&
+                        settings.islandMode != IslandMode.HYPER_FOCUS &&
+                        diagnostics.isLiveUpdatesSupported &&
+                        !diagnostics.canPostPromotedNotifications
+                    ) {
+                        TextButton(
+                            text = "开启实时更新",
+                            onClick = { HyperOsDiagnostics.openPromotedNotificationSettings(context) },
                             colors = ButtonDefaults.textButtonColorsPrimary(),
                             modifier = Modifier.weight(1f),
                         )
@@ -725,6 +745,7 @@ private fun SettingsTab(
     onToggleIslandFloat: (Boolean) -> Unit,
     onToggleDismissAfterCopy: (Boolean) -> Unit,
     onSelectTimeout: (Int) -> Unit,
+    onSelectIslandMode: (IslandMode) -> Unit,
 ) {
     val context = LocalContext.current
     val timeoutOptions = listOf(30, 90, 180, 300)
@@ -765,19 +786,54 @@ private fun SettingsTab(
             }
         }
 
-        item { SmallTitle(text = "小米超级岛样式") }
+        item { SmallTitle(text = "上岛通道与样式") }
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Text(
+                        text = "上岛协议通道",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "推荐「实时更新」：使用 Android 16/17 官方 Live Updates API，不依赖小米 XMS 私有白名单",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        IslandMode.entries.forEach { mode ->
+                            val selected = settings.islandMode == mode
+                            TextButton(
+                                text = mode.label,
+                                onClick = { onSelectIslandMode(mode) },
+                                colors = if (selected) {
+                                    ButtonDefaults.textButtonColorsPrimary()
+                                } else {
+                                    ButtonDefaults.textButtonColors()
+                                },
+                                insideMargin = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
                     checked = settings.islandFirstFloat,
                     onCheckedChange = onToggleIslandFloat,
                     title = "收到时自动展开大岛胶囊",
-                    summary = "开启 islandFirstFloat，第一时间展开验证码和复制按钮",
+                    summary = "小米焦点/双通道模式下开启 islandFirstFloat",
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Text(
-                        text = "超级岛自动消失时长",
+                        text = "验证码胶囊自动消失时长",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
                         color = MiuixTheme.colorScheme.onSurface,
@@ -807,9 +863,19 @@ private fun SettingsTab(
             }
         }
 
-        item { SmallTitle(text = "系统权限与白名单") }
+        item { SmallTitle(text = "系统权限与诊断") }
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
+                ArrowPreference(
+                    title = "实时更新权限（Live Updates）",
+                    summary = if (diagnostics.canPostPromotedNotifications) {
+                        "已授权（POST_PROMOTED_NOTIFICATIONS）"
+                    } else {
+                        "未授权（点击前往系统设置开启实时更新）"
+                    },
+                    onClick = { HyperOsDiagnostics.openPromotedNotificationSettings(context) },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
                     title = "通知使用权",
                     summary = if (diagnostics.isNotificationListenerEnabled) "已授权" else "未授权（点击前往系统设置开启）",
@@ -829,17 +895,23 @@ private fun SettingsTab(
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
+                    title = "小米自启动（强烈建议开启）",
+                    summary = "防止重启或清后台后小米拦截通知监听服务绑定",
+                    onClick = { HyperOsDiagnostics.openXiaomiAutoStartSettings(context) },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                ArrowPreference(
                     title = "后台保活（忽略电池优化）",
                     summary = if (diagnostics.isBatteryOptimizationIgnored) "已设为无限制" else "建议设为无限制，防止后台监听被回收",
                     onClick = { HyperOsDiagnostics.openBatteryOptimizationSettings(context) },
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 BasicComponent(
-                    title = "小米焦点通知 / 超级岛白名单",
+                    title = "小米焦点通知白名单状态",
                     summary = when (diagnostics.canShowFocusNotification) {
-                        true -> "canShowFocus = true · 已放行，可正常显示完整超级岛"
-                        false -> "canShowFocus = false · 请在 LSPosed 的 HyperCeiler（系统界面 → 焦点通知移除白名单限制）或 HyperIsland 中放行本应用"
-                        null -> "无法读取系统接口（请确认已启用焦点通知模块或点击首页测试上岛）"
+                        true -> "canShowFocus = true（注：澎湃 OS 4 还会额外校验 XMS 签名）"
+                        false -> "canShowFocus = false"
+                        null -> "不可用"
                     },
                 )
             }

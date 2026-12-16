@@ -35,7 +35,7 @@ class OtpActionReceiver : BroadcastReceiver() {
                         prefs.markCodeCopied(code)
                         val settings = prefs.getSnapshot()
                         if (settings.dismissAfterCopy) {
-                            HyperIslandOtpNotifier.showCopiedConfirmation(context, code)
+                            HyperIslandOtpNotifier.showCopiedConfirmation(context, code, settings.islandMode)
                         }
                     } finally {
                         pendingResult.finish()

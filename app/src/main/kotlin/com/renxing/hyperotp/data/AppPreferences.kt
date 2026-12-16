@@ -29,12 +29,23 @@ data class OtpRecord(
     val copied: Boolean = false,
 )
 
+enum class IslandMode(val id: String, val label: String) {
+    LIVE_UPDATES("live_updates", "实时更新"),
+    HYPER_FOCUS("hyper_focus", "小米焦点"),
+    HYBRID("hybrid", "双通道");
+
+    companion object {
+        fun fromId(id: String?): IslandMode = entries.firstOrNull { it.id == id } ?: LIVE_UPDATES
+    }
+}
+
 data class HyperOtpSettings(
     val serviceEnabled: Boolean = true,
     val autoCopyEnabled: Boolean = false,
     val islandFirstFloat: Boolean = true,
     val dismissAfterCopy: Boolean = true,
     val islandTimeoutSeconds: Int = 90,
+    val islandMode: IslandMode = IslandMode.LIVE_UPDATES,
     val monitoredPackages: Set<String> = DEFAULT_MONITORED_PACKAGES,
     val recentCodes: List<OtpRecord> = emptyList(),
 ) {
@@ -65,6 +76,7 @@ class AppPreferences(private val context: Context) {
             islandFirstFloat = prefs[KEY_ISLAND_FIRST_FLOAT] ?: true,
             dismissAfterCopy = prefs[KEY_DISMISS_AFTER_COPY] ?: true,
             islandTimeoutSeconds = prefs[KEY_ISLAND_TIMEOUT_SECONDS] ?: 90,
+            islandMode = IslandMode.fromId(prefs[KEY_ISLAND_MODE]),
             monitoredPackages = prefs[KEY_MONITORED_PACKAGES] ?: HyperOtpSettings.DEFAULT_MONITORED_PACKAGES,
             recentCodes = history,
         )
@@ -90,6 +102,10 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setIslandTimeoutSeconds(seconds: Int) {
         context.dataStore.edit { it[KEY_ISLAND_TIMEOUT_SECONDS] = seconds.coerceIn(15, 600) }
+    }
+
+    suspend fun setIslandMode(mode: IslandMode) {
+        context.dataStore.edit { it[KEY_ISLAND_MODE] = mode.id }
     }
 
     suspend fun setPackageMonitored(packageName: String, monitored: Boolean) {
@@ -147,6 +163,7 @@ class AppPreferences(private val context: Context) {
         private val KEY_ISLAND_FIRST_FLOAT = booleanPreferencesKey("island_first_float")
         private val KEY_DISMISS_AFTER_COPY = booleanPreferencesKey("dismiss_after_copy")
         private val KEY_ISLAND_TIMEOUT_SECONDS = intPreferencesKey("island_timeout_seconds")
+        private val KEY_ISLAND_MODE = stringPreferencesKey("island_mode")
         private val KEY_MONITORED_PACKAGES = stringSetPreferencesKey("monitored_packages")
         private val KEY_HISTORY_JSON = stringPreferencesKey("history_json")
     }
