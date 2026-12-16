@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Dynamic island capsule + OTP key -->
+    <path
+        android:fillColor="#16213E"
+        android:pathData="M28,36C28,29.37 33.37,24 40,24H68C74.63,24 80,29.37 80,36C80,42.63 74.63,48 68,48H40C33.37,48 28,42.63 28,36Z" />
+    <path
+        android:fillColor="#63B3FF"
+        android:pathData="M42,36m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M53,33.5H69A2.5,2.5 0,0 1,71.5 36A2.5,2.5 0,0 1,69 38.5H53A2.5,2.5 0,0 1,50.5 36A2.5,2.5 0,0 1,53 33.5Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,54L36,61V71.2C36,80.3 43.4,88.1 54,90.5C64.6,88.1 72,80.3 72,71.2V61L54,54ZM54,64C57.04,64 59.5,66.46 59.5,69.5C59.5,71.88 57.99,73.9 55.88,74.66V80H52.12V74.66C50.01,73.9 48.5,71.88 48.5,69.5C48.5,66.46 50.96,64 54,64Z" />
+</vector>

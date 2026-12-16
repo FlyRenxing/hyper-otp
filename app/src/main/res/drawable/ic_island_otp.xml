@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Clean key/shield OTP icon -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,2L4,5.5V11.2C4,16.4 7.4,21.1 12,22.5C16.6,21.1 20,16.4 20,11.2V5.5L12,2ZM12,7.5C13.66,7.5 15,8.84 15,10.5C15,11.81 14.17,12.92 13,13.33V16.5H11V13.33C9.83,12.92 9,11.81 9,10.5C9,8.84 10.34,7.5 12,7.5Z" />
+</vector>
