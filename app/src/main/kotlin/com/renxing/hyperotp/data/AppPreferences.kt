@@ -41,6 +41,7 @@ enum class IslandMode(val id: String, val label: String) {
 
 data class HyperOtpSettings(
     val serviceEnabled: Boolean = true,
+    val autoStartOnBoot: Boolean = true,
     val autoCopyEnabled: Boolean = false,
     val islandFirstFloat: Boolean = true,
     val dismissAfterCopy: Boolean = true,
@@ -72,6 +73,7 @@ class AppPreferences(private val context: Context) {
 
         HyperOtpSettings(
             serviceEnabled = prefs[KEY_SERVICE_ENABLED] ?: true,
+            autoStartOnBoot = prefs[KEY_AUTO_START_ON_BOOT] ?: true,
             autoCopyEnabled = prefs[KEY_AUTO_COPY] ?: false,
             islandFirstFloat = prefs[KEY_ISLAND_FIRST_FLOAT] ?: true,
             dismissAfterCopy = prefs[KEY_DISMISS_AFTER_COPY] ?: true,
@@ -86,6 +88,10 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setServiceEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_SERVICE_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoStartOnBoot(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_AUTO_START_ON_BOOT] = enabled }
     }
 
     suspend fun setAutoCopyEnabled(enabled: Boolean) {
@@ -159,6 +165,7 @@ class AppPreferences(private val context: Context) {
         private const val MAX_HISTORY_SIZE = 20
 
         private val KEY_SERVICE_ENABLED = booleanPreferencesKey("service_enabled")
+        private val KEY_AUTO_START_ON_BOOT = booleanPreferencesKey("auto_start_on_boot")
         private val KEY_AUTO_COPY = booleanPreferencesKey("auto_copy")
         private val KEY_ISLAND_FIRST_FLOAT = booleanPreferencesKey("island_first_float")
         private val KEY_DISMISS_AFTER_COPY = booleanPreferencesKey("dismiss_after_copy")

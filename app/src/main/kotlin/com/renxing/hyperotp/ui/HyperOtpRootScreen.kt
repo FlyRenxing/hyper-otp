@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.renxing.hyperotp.core.DeviceBrand
 import com.renxing.hyperotp.core.DeviceDiagnostics
 import com.renxing.hyperotp.core.HyperIslandOtpNotifier
 import com.renxing.hyperotp.core.HyperOsDiagnostics
@@ -58,6 +59,7 @@ import com.renxing.hyperotp.data.AppPreferences
 import com.renxing.hyperotp.data.HyperOtpSettings
 import com.renxing.hyperotp.data.IslandMode
 import com.renxing.hyperotp.data.OtpRecord
+import com.renxing.hyperotp.service.BootCompletedReceiver
 import com.renxing.hyperotp.service.OtpNotificationListenerService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -248,6 +250,10 @@ fun HyperOtpRootScreen(
                     diagnostics = diagnostics,
                     onRequestPostNotification = onRequestPostNotification,
                     onToggleService = { scope.launch { preferences.setServiceEnabled(it) } },
+                    onToggleAutoStart = { enabled ->
+                        BootCompletedReceiver.setComponentEnabled(context, enabled)
+                        scope.launch { preferences.setAutoStartOnBoot(enabled) }
+                    },
                     onToggleAutoCopy = { scope.launch { preferences.setAutoCopyEnabled(it) } },
                     onToggleIslandFloat = { scope.launch { preferences.setIslandFirstFloat(it) } },
                     onToggleDismissAfterCopy = { scope.launch { preferences.setDismissAfterCopy(it) } },
@@ -325,30 +331,37 @@ private fun HomeTab(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "${diagnostics.hyperOsVersion} · ${diagnostics.androidVersion}",
+                            text = "${diagnostics.deviceBrand.displayName} · ${diagnostics.romVersion} · ${diagnostics.androidVersion}",
                             fontSize = 13.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                        val modeLine = when (settings.islandMode) {
-                            IslandMode.LIVE_UPDATES -> if (diagnostics.canPostPromotedNotifications) {
-                                "Android 实时更新（Live Updates）：已授权，将直接推送状态栏胶囊"
+                        val isXiaomi = diagnostics.deviceBrand == DeviceBrand.XIAOMI
+                        val modeLine = when {
+                            !diagnostics.isLiveUpdatesSupported && !isXiaomi ->
+                                "当前系统为 ${diagnostics.androidVersion}，将推送高优先级横幅通知 + 一键复制按钮"
+
+                            settings.islandMode == IslandMode.LIVE_UPDATES || !isXiaomi -> if (diagnostics.canPostPromotedNotifications) {
+                                "Android 实时更新（Live Updates）：已授权，适配状态栏实时胶囊"
                             } else {
-                                "Android 实时更新（Live Updates）：未开启，请先点下方按钮授予实时更新权限"
+                                "Android 实时更新（Live Updates）：未开启，请点下方按钮授予实时更新权限"
                             }
 
-                            IslandMode.HYPER_FOCUS -> when (diagnostics.canShowFocusNotification) {
+                            settings.islandMode == IslandMode.HYPER_FOCUS -> when (diagnostics.canShowFocusNotification) {
                                 true -> "小米焦点协议（miui.focus.param）：canShowFocus=true"
                                 false -> "小米焦点协议未获白名单放行（可切换为「实时更新」模式）"
                                 null -> "小米焦点协议模式"
                             }
 
-                            IslandMode.HYBRID -> "双通道模式：Live Updates(${if (diagnostics.canPostPromotedNotifications) "已授权" else "未授权"}) + 小米焦点协议"
+                            else -> "双通道模式：Live Updates(${if (diagnostics.canPostPromotedNotifications) "已授权" else "未授权"}) + 小米焦点协议"
                         }
+                        val needLiveUpdatePermission = diagnostics.isLiveUpdatesSupported &&
+                            (!isXiaomi || settings.islandMode != IslandMode.HYPER_FOCUS) &&
+                            !diagnostics.canPostPromotedNotifications
                         Text(
                             text = modeLine,
                             fontSize = 12.sp,
-                            color = if (settings.islandMode != IslandMode.HYPER_FOCUS && !diagnostics.canPostPromotedNotifications) {
+                            color = if (needLiveUpdatePermission) {
                                 Color(0xFFFF9500)
                             } else {
                                 MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -363,6 +376,7 @@ private fun HomeTab(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val isXiaomi = diagnostics.deviceBrand == DeviceBrand.XIAOMI
                     if (!diagnostics.isNotificationListenerEnabled) {
                         TextButton(
                             text = "授权通知监听",
@@ -380,8 +394,8 @@ private fun HomeTab(
                         )
                     }
                     if (allPermissionsReady &&
-                        settings.islandMode != IslandMode.HYPER_FOCUS &&
                         diagnostics.isLiveUpdatesSupported &&
+                        (!isXiaomi || settings.islandMode != IslandMode.HYPER_FOCUS) &&
                         !diagnostics.canPostPromotedNotifications
                     ) {
                         TextButton(
@@ -393,7 +407,7 @@ private fun HomeTab(
                     }
                     if (allPermissionsReady) {
                         TextButton(
-                            text = "发送测试验证码上岛",
+                            text = if (diagnostics.isLiveUpdatesSupported || isXiaomi) "发送测试验证码上岛" else "发送测试验证码通知",
                             onClick = onTestIsland,
                             colors = ButtonDefaults.textButtonColorsPrimary(),
                             modifier = Modifier.weight(1f),
@@ -741,6 +755,7 @@ private fun SettingsTab(
     diagnostics: DeviceDiagnostics,
     onRequestPostNotification: () -> Unit,
     onToggleService: (Boolean) -> Unit,
+    onToggleAutoStart: (Boolean) -> Unit,
     onToggleAutoCopy: (Boolean) -> Unit,
     onToggleIslandFloat: (Boolean) -> Unit,
     onToggleDismissAfterCopy: (Boolean) -> Unit,
@@ -749,6 +764,7 @@ private fun SettingsTab(
 ) {
     val context = LocalContext.current
     val timeoutOptions = listOf(30, 90, 180, 300)
+    val isXiaomi = diagnostics.deviceBrand == DeviceBrand.XIAOMI
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -767,73 +783,94 @@ private fun SettingsTab(
                     checked = settings.serviceEnabled,
                     onCheckedChange = onToggleService,
                     title = "启用验证码监听",
-                    summary = "关闭后将暂停解析通知和弹出超级岛",
+                    summary = "关闭后将暂停解析通知和推送胶囊/通知",
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SwitchPreference(
+                    checked = settings.autoStartOnBoot,
+                    onCheckedChange = onToggleAutoStart,
+                    title = "开机自启动",
+                    summary = "开机或更新应用后自动重连通知监听服务（建议同时在下方系统自启动管理中放行）",
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
                     checked = settings.autoCopyEnabled,
                     onCheckedChange = onToggleAutoCopy,
                     title = "收到验证码自动复制",
-                    summary = "开启后无需点击按钮，自动写入系统剪贴板并同步上岛提醒",
+                    summary = "开启后无需点击按钮，自动写入系统剪贴板并同步弹出提醒",
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
                     checked = settings.dismissAfterCopy,
                     onCheckedChange = onToggleDismissAfterCopy,
-                    title = "点击复制后自动收起超级岛",
-                    summary = "显示简短「已复制」状态 3 秒后自动消失",
+                    title = "点击复制后自动收起胶囊 / 通知",
+                    summary = "复制完成后自动清除或短暂展示「已复制」状态",
                 )
             }
         }
 
-        item { SmallTitle(text = "上岛通道与样式") }
+        item { SmallTitle(text = "胶囊与通知样式") }
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Text(
-                        text = "上岛协议通道",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "推荐「实时更新」：使用 Android 16/17 官方 Live Updates API，不依赖小米 XMS 私有白名单",
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        IslandMode.entries.forEach { mode ->
-                            val selected = settings.islandMode == mode
-                            TextButton(
-                                text = mode.label,
-                                onClick = { onSelectIslandMode(mode) },
-                                colors = if (selected) {
-                                    ButtonDefaults.textButtonColorsPrimary()
-                                } else {
-                                    ButtonDefaults.textButtonColors()
-                                },
-                                insideMargin = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                                modifier = Modifier.weight(1f),
-                            )
+                if (isXiaomi) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text(
+                            text = "上岛协议通道（小米专属）",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "推荐「实时更新」：使用 Android 16/17 官方 Live Updates API，不依赖小米 XMS 私有白名单",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            IslandMode.entries.forEach { mode ->
+                                val selected = settings.islandMode == mode
+                                TextButton(
+                                    text = mode.label,
+                                    onClick = { onSelectIslandMode(mode) },
+                                    colors = if (selected) {
+                                        ButtonDefaults.textButtonColorsPrimary()
+                                    } else {
+                                        ButtonDefaults.textButtonColors()
+                                    },
+                                    insideMargin = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    if (settings.islandMode != IslandMode.LIVE_UPDATES) {
+                        SwitchPreference(
+                            checked = settings.islandFirstFloat,
+                            onCheckedChange = onToggleIslandFloat,
+                            title = "收到时自动展开大岛胶囊",
+                            summary = "小米焦点/双通道模式下开启 islandFirstFloat",
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                } else {
+                    BasicComponent(
+                        title = "通知展示模式",
+                        summary = if (diagnostics.isLiveUpdatesSupported) {
+                            "已自动适配 Android 16+ 实时更新（兼容流体云 / 原子岛 / Now Bar / Pixel Live Updates）"
+                        } else {
+                            "已自动适配 ${diagnostics.deviceBrand.displayName} 高优先级横幅通知 + 一键复制按钮"
+                        },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 }
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                SwitchPreference(
-                    checked = settings.islandFirstFloat,
-                    onCheckedChange = onToggleIslandFloat,
-                    title = "收到时自动展开大岛胶囊",
-                    summary = "小米焦点/双通道模式下开启 islandFirstFloat",
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Text(
-                        text = "验证码胶囊自动消失时长",
+                        text = "验证码通知自动消失时长",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
                         color = MiuixTheme.colorScheme.onSurface,
@@ -863,19 +900,21 @@ private fun SettingsTab(
             }
         }
 
-        item { SmallTitle(text = "系统权限与诊断") }
+        item { SmallTitle(text = "系统权限与全品牌保活") }
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
-                ArrowPreference(
-                    title = "实时更新权限（Live Updates）",
-                    summary = if (diagnostics.canPostPromotedNotifications) {
-                        "已授权（POST_PROMOTED_NOTIFICATIONS）"
-                    } else {
-                        "未授权（点击前往系统设置开启实时更新）"
-                    },
-                    onClick = { HyperOsDiagnostics.openPromotedNotificationSettings(context) },
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                if (diagnostics.isLiveUpdatesSupported) {
+                    ArrowPreference(
+                        title = "实时更新权限（Live Updates）",
+                        summary = if (diagnostics.canPostPromotedNotifications) {
+                            "已授权（POST_PROMOTED_NOTIFICATIONS）"
+                        } else {
+                            "未授权（点击前往系统设置开启实时更新）"
+                        },
+                        onClick = { HyperOsDiagnostics.openPromotedNotificationSettings(context) },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                }
                 ArrowPreference(
                     title = "通知使用权",
                     summary = if (diagnostics.isNotificationListenerEnabled) "已授权" else "未授权（点击前往系统设置开启）",
@@ -895,9 +934,9 @@ private fun SettingsTab(
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
-                    title = "小米自启动（强烈建议开启）",
-                    summary = "防止重启或清后台后小米拦截通知监听服务绑定",
-                    onClick = { HyperOsDiagnostics.openXiaomiAutoStartSettings(context) },
+                    title = "系统自启动管理（${diagnostics.deviceBrand.displayName}）",
+                    summary = diagnostics.deviceBrand.autoStartTip,
+                    onClick = { HyperOsDiagnostics.openOemAutoStartSettings(context) },
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
@@ -905,15 +944,17 @@ private fun SettingsTab(
                     summary = if (diagnostics.isBatteryOptimizationIgnored) "已设为无限制" else "建议设为无限制，防止后台监听被回收",
                     onClick = { HyperOsDiagnostics.openBatteryOptimizationSettings(context) },
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                BasicComponent(
-                    title = "小米焦点通知白名单状态",
-                    summary = when (diagnostics.canShowFocusNotification) {
-                        true -> "canShowFocus = true（注：澎湃 OS 4 还会额外校验 XMS 签名）"
-                        false -> "canShowFocus = false"
-                        null -> "不可用"
-                    },
-                )
+                if (isXiaomi) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    BasicComponent(
+                        title = "小米焦点通知白名单状态",
+                        summary = when (diagnostics.canShowFocusNotification) {
+                            true -> "canShowFocus = true（注：澎湃 OS 4 还会额外校验 XMS 签名）"
+                            false -> "canShowFocus = false"
+                            null -> "不可用"
+                        },
+                    )
+                }
             }
         }
     }

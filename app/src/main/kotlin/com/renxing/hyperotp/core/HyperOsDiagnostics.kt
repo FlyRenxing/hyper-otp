@@ -18,15 +18,17 @@ import com.renxing.hyperotp.service.OtpNotificationListenerService
 import io.github.d4viddf.hyperisland_kit.HyperIslandNotification
 
 data class DeviceDiagnostics(
-    val hyperOsVersion: String,
+    val deviceBrand: DeviceBrand,
+    val romVersion: String,
     val androidVersion: String,
     val isLiveUpdatesSupported: Boolean,
     val canPostPromotedNotifications: Boolean,
-    val isIslandFeatureEnabled: Boolean,
+    val isXiaomiFocusSupported: Boolean,
     val canShowFocusNotification: Boolean?,
     val isNotificationListenerEnabled: Boolean,
     val isPostNotificationGranted: Boolean,
     val isBatteryOptimizationIgnored: Boolean,
+    val hasDedicatedAutoStartPage: Boolean,
 )
 
 object HyperOsDiagnostics {
@@ -34,26 +36,30 @@ object HyperOsDiagnostics {
     private const val FOCUS_PROVIDER_URI = "content://miui.statusbar.notification.public"
 
     fun inspect(context: Context): DeviceDiagnostics {
-        val osIncremental = getSystemProperty("ro.mi.os.version.incremental")
-            .ifBlank { getSystemProperty("ro.miui.ui.version.name") }
-            .ifBlank { Build.DISPLAY }
+        val brand = OemAutoStartHelper.detectBrand()
+        val romVersion = OemAutoStartHelper.detectRomVersion()
 
-        val islandProp = getSystemProperty("persist.sys.feature.island") == "1" ||
-            runCatching { HyperIslandNotification.isSupported(context) }.getOrDefault(false)
+        val isXiaomi = brand == DeviceBrand.XIAOMI
+        val islandProp = isXiaomi && (
+            getSystemProperty("persist.sys.feature.island") == "1" ||
+                runCatching { HyperIslandNotification.isSupported(context) }.getOrDefault(false)
+            )
 
         val liveUpdatesSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
         val canPostPromoted = canPostPromotedNotifications(context)
 
         return DeviceDiagnostics(
-            hyperOsVersion = osIncremental,
+            deviceBrand = brand,
+            romVersion = romVersion,
             androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
             isLiveUpdatesSupported = liveUpdatesSupported,
             canPostPromotedNotifications = canPostPromoted,
-            isIslandFeatureEnabled = islandProp,
-            canShowFocusNotification = queryCanShowFocus(context),
+            isXiaomiFocusSupported = islandProp,
+            canShowFocusNotification = if (isXiaomi) queryCanShowFocus(context) else null,
             isNotificationListenerEnabled = isNotificationListenerEnabled(context),
             isPostNotificationGranted = isPostNotificationGranted(context),
             isBatteryOptimizationIgnored = isIgnoringBatteryOptimizations(context),
+            hasDedicatedAutoStartPage = OemAutoStartHelper.hasDedicatedAutoStartPage(context),
         )
     }
 
@@ -126,22 +132,8 @@ object HyperOsDiagnostics {
         openAppNotificationSettings(context)
     }
 
-    fun openXiaomiAutoStartSettings(context: Context) {
-        val miuiIntent = Intent().apply {
-            component = ComponentName(
-                "com.miui.securitycenter",
-                "com.miui.permcenter.autostart.AutoStartManagementActivity",
-            )
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val opened = runCatching { context.startActivity(miuiIntent) }.isSuccess
-        if (!opened) {
-            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(fallback)
-        }
+    fun openOemAutoStartSettings(context: Context) {
+        OemAutoStartHelper.openAutoStartSettings(context)
     }
 
     @SuppressLint("BatteryLife")

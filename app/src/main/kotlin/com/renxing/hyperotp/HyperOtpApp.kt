@@ -21,10 +21,10 @@ class HyperOtpApp : Application() {
 
         val otpChannel = NotificationChannel(
             CHANNEL_OTP_ISLAND,
-            "灵动岛验证码通知",
+            "灵动岛 / 实时验证码通知",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "收到验证码时推送至小米超级岛并提供一键复制按钮"
+            description = "收到验证码时推送状态栏实时胶囊或高优先级横幅并提供一键复制按钮"
             enableVibration(true)
             setShowBadge(false)
         }

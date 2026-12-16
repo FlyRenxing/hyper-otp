@@ -81,8 +81,11 @@ object HyperIslandOtpNotifier {
         val cleanSnippet = snippet.replace('\n', ' ').trim().take(60)
         val timeoutMs = settings.islandTimeoutSeconds * 1000L
 
+        val isXiaomi = OemAutoStartHelper.detectBrand() == DeviceBrand.XIAOMI
+
         val notification = when {
-            settings.islandMode == IslandMode.LIVE_UPDATES && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA -> {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+                (settings.islandMode == IslandMode.LIVE_UPDATES || !isXiaomi) -> {
                 buildLiveUpdateNotification(
                     context = context,
                     code = code,
@@ -99,7 +102,8 @@ object HyperIslandOtpNotifier {
                 )
             }
 
-            settings.islandMode == IslandMode.HYBRID && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA -> {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+                settings.islandMode == IslandMode.HYBRID && isXiaomi -> {
                 buildLiveUpdateNotification(
                     context = context,
                     code = code,
@@ -116,7 +120,7 @@ object HyperIslandOtpNotifier {
                 )
             }
 
-            else -> {
+            isXiaomi -> {
                 buildHyperFocusNotification(
                     context = context,
                     code = code,
@@ -129,6 +133,21 @@ object HyperIslandOtpNotifier {
                     dismissPendingIntent = dismissPendingIntent,
                     autoCopied = autoCopied,
                     settings = settings,
+                )
+            }
+
+            else -> {
+                buildStandardBannerNotification(
+                    context = context,
+                    code = code,
+                    displaySource = displaySource,
+                    subLine = subLine,
+                    cleanSnippet = cleanSnippet,
+                    timeoutMs = timeoutMs,
+                    openAppIntent = openAppIntent,
+                    copyPendingIntent = copyPendingIntent,
+                    dismissPendingIntent = dismissPendingIntent,
+                    autoCopied = autoCopied,
                 )
             }
         }
@@ -266,6 +285,34 @@ object HyperIslandOtpNotifier {
         return notification
     }
 
+    private fun buildStandardBannerNotification(
+        context: Context,
+        code: String,
+        displaySource: String,
+        subLine: String,
+        cleanSnippet: String,
+        timeoutMs: Long,
+        openAppIntent: PendingIntent,
+        copyPendingIntent: PendingIntent,
+        dismissPendingIntent: PendingIntent,
+        autoCopied: Boolean,
+    ): Notification {
+        val copyLabel = if (autoCopied) "再次复制 $code" else "复制 $code"
+        return NotificationCompat.Builder(context, HyperOtpApp.CHANNEL_OTP_ISLAND)
+            .setSmallIcon(R.drawable.ic_island_otp)
+            .setContentTitle("$displaySource 验证码：$code")
+            .setContentText(cleanSnippet.ifBlank { subLine })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(cleanSnippet.ifBlank { subLine }))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setTimeoutAfter(timeoutMs)
+            .setContentIntent(openAppIntent)
+            .addAction(R.drawable.ic_copy_otp, copyLabel, copyPendingIntent)
+            .addAction(0, "关闭", dismissPendingIntent)
+            .build()
+    }
+
     private fun createHyperIslandBuilder(
         context: Context,
         code: String,
@@ -359,7 +406,7 @@ object HyperIslandOtpNotifier {
     }
 
     fun showCopiedConfirmation(context: Context, code: String, mode: IslandMode) {
-        if (mode == IslandMode.LIVE_UPDATES) {
+        if (mode == IslandMode.LIVE_UPDATES || OemAutoStartHelper.detectBrand() != DeviceBrand.XIAOMI) {
             cancelOtpIsland(context)
             return
         }
